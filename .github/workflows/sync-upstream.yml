@@ -110,15 +110,29 @@ jobs:
             # Hard reset allows both upgrade and rollback
             git reset --hard "$TARGET_SHA"
           else
-            git merge "$TARGET_SHA" --no-edit
+            if ! git merge --no-commit --no-ff "$TARGET_SHA" &&
+                ! git rev-parse --verify --quiet MERGE_HEAD >/dev/null; then
+              exit 1
+            fi
+
+            # Preserve the fork's workflows before committing, including locally deleted files.
+            git rm -rfq --ignore-unmatch -- .github/workflows
+            git checkout HEAD -- .github/workflows
+
+            if [ -n "$(git ls-files --unmerged)" ]; then
+              echo "Conflicts outside .github/workflows require manual resolution:"
+              git diff --name-only --diff-filter=U
+              exit 1
+            fi
+            git commit --no-edit
           fi
 
-      - name: Keep local workflows (GITHUB_TOKEN cannot push workflow changes)
-        if: steps.check.outputs.needs_update == 'true'
+      - name: Keep local workflows after manual reset
+        if: steps.check.outputs.needs_update == 'true' && steps.resolve.outputs.mode == 'manual'
         run: |
           # github-actions bot is not allowed to create/update workflow files
           # ("refusing to allow a GitHub App ... without workflows permission"),
-          # so keep our own .github/workflows exactly as-is after every sync.
+          # so restore our own .github/workflows after a manual reset.
           git rm -rq --ignore-unmatch .github/workflows
           git checkout origin/main -- .github/workflows
           if ! git diff --cached --quiet; then
